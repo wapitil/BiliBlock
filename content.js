@@ -170,6 +170,8 @@ async function pumpSectionQueue() {
           if (tid) {
             const tidName = (await getTidName(tid)).toLowerCase();
             if (sectionKeywords.some((keyword) => tidName.includes(keyword))) {
+              // 查询期间可能已暂停屏蔽，此时不能再隐藏卡片
+              if (currentSettings.paused) break;
               debugLog('分区命中:', tidName, '→', bvid);
               hideCardElement(cardElement);
               continue;
@@ -249,8 +251,8 @@ async function hideVideos(settings) {
 
       const titleText = titleElement.textContent.toLowerCase();
 
-      if (titleKeywords.length > 0 && titleKeywords.some((keyword) => titleText.includes(keyword))) {
-        const hitKeyword = titleKeywords.find((keyword) => titleText.includes(keyword));
+      const hitKeyword = titleKeywords.find((keyword) => titleText.includes(keyword));
+      if (hitKeyword) {
         debugLog('标题命中:', JSON.stringify(hitKeyword), '→', titleElement.textContent.trim().slice(0, 40));
         hideCardElement(cardElement);
         continue;

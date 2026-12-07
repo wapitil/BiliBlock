@@ -1,92 +1,4 @@
-// 关键词状态：每类关键词保存为数组，展示为可删除的标签
-const keywordState = {
-  titleKeywords: [],
-  sectionKeywords: [],
-  upKeywords: [],
-};
-
-// 与 content.js 的解析规则一致：按中英文竖线拆分
-function parseKeywordString(str) {
-  if (!str) return [];
-  // 兼容历史数据（| 分隔字符串）和可能的数组格式
-  if (Array.isArray(str)) str = str.join("|");
-  return String(str)
-    .split(/[|｜]/)
-    .map((k) => k.trim())
-    .filter(Boolean)
-    // 去重，避免旧数据里的重复词渲染出多个相同标签
-    .filter((v, i, arr) => arr.indexOf(v) === i);
-}
-
-function joinKeywords(list) {
-  return list.join("|");
-}
-
-// ==================== 标签渲染 ====================
-function renderTags(key) {
-  const container = document.getElementById(`${key}Tags`);
-  container.innerHTML = "";
-  if (keywordState[key].length === 0) {
-    const empty = document.createElement("span");
-    empty.className = "empty";
-    empty.textContent = "暂无关键词";
-    container.appendChild(empty);
-    return;
-  }
-  for (const word of keywordState[key]) {
-    const tag = document.createElement("span");
-    tag.className = "kw-tag";
-
-    const text = document.createElement("span");
-    text.textContent = word;
-
-    const removeBtn = document.createElement("button");
-    removeBtn.type = "button";
-    removeBtn.className = "kw-remove";
-    removeBtn.textContent = "×";
-    removeBtn.title = "删除该关键词";
-    removeBtn.addEventListener("click", () => {
-      keywordState[key] = keywordState[key].filter((k) => k !== word);
-      renderTags(key);
-    });
-
-    tag.appendChild(text);
-    tag.appendChild(removeBtn);
-    container.appendChild(tag);
-  }
-}
-
-function setKeywords(key, value) {
-  keywordState[key] = parseKeywordString(value);
-  renderTags(key);
-}
-
-// ==================== 添加关键词 ====================
-function initKeywordInputs() {
-  for (const key of Object.keys(keywordState)) {
-    const input = document.getElementById(`${key}Input`);
-    const addBtn = document.querySelector(`.kw-add[data-target="${key}"]`);
-
-    const add = () => {
-      const word = input.value.trim();
-      if (!word) return;
-      if (!keywordState[key].includes(word)) {
-        keywordState[key].push(word);
-        renderTags(key);
-      }
-      input.value = "";
-      input.focus();
-    };
-
-    addBtn.addEventListener("click", add);
-    input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        add();
-      }
-    });
-  }
-}
+// popup 设置页：加载、保存与同步。关键词标签输入见 keyword-input.js
 
 // ==================== 保存与加载 ====================
 function collectSettings() {
@@ -111,8 +23,10 @@ function fillForm(data) {
   setPaused(data.paused === true);
 }
 
+// 同步开关与角标；Firefox 没有后台脚本，角标靠这里更新
 function setPaused(paused) {
   document.getElementById("paused").checked = paused;
+  updatePausedBadge(paused);
 }
 
 function showStatus(text) {
@@ -122,11 +36,20 @@ function showStatus(text) {
   setTimeout(() => status.classList.remove("show"), 2000);
 }
 
+const SYNC_BUSY_TEXT = "正在同步，请稍后重试";
+
+// 设置加载完成前禁用会写入设置的控件，避免用空表单覆盖已有设置
+function setFormReady(ready) {
+  document.getElementById("save").disabled = !ready;
+  document.getElementById("paused").disabled = !ready;
+}
+
 // 保存按钮点击事件处理
 document.getElementById("save").addEventListener("click", async () => {
   try {
-    await window.syncManager.saveSettings(collectSettings());
-    showStatus("设置已保存并同步！");
+    flushPendingInputs();
+    const saved = await window.syncManager.saveSettings(collectSettings());
+    showStatus(saved ? "设置已保存并同步！" : SYNC_BUSY_TEXT);
     updateSyncStatus();
   } catch (error) {
     console.error("保存设置失败:", error);
@@ -134,15 +57,25 @@ document.getElementById("save").addEventListener("click", async () => {
   }
 });
 
-// 暂停屏蔽开关：保存整个设置（含暂停状态），content.js 通过 storage.onChanged 实时响应
+// 暂停屏蔽开关：只改写 paused 一项（与净化开关一致），不连带保存表单里未保存的关键词改动；
+// content.js 通过 storage.onChanged 实时响应
 document.getElementById("paused").addEventListener("change", async (e) => {
-  setPaused(e.target.checked);
+  const paused = e.target.checked;
   try {
-    await window.syncManager.saveSettings(collectSettings());
-    showStatus(e.target.checked ? "已暂停屏蔽" : "已恢复屏蔽");
+    const currentSettings = await window.syncManager.loadLocalSettings();
+    currentSettings.paused = paused;
+    const saved = await window.syncManager.saveSettings(currentSettings);
+    if (!saved) {
+      setPaused(!paused);
+      showStatus(SYNC_BUSY_TEXT);
+      return;
+    }
+    updatePausedBadge(paused);
+    showStatus(paused ? "已暂停屏蔽" : "已恢复屏蔽");
   } catch (error) {
     console.error("保存暂停状态失败:", error);
-    chrome.storage.local.set({ paused: e.target.checked });
+    chrome.storage.local.set({ paused });
+    updatePausedBadge(paused);
   }
 });
 
@@ -151,7 +84,11 @@ document.getElementById("cleanMode").addEventListener("change", async (e) => {
   try {
     const currentSettings = await window.syncManager.loadLocalSettings();
     currentSettings.cleanMode = e.target.checked;
-    await window.syncManager.saveSettings(currentSettings);
+    const saved = await window.syncManager.saveSettings(currentSettings);
+    if (!saved) {
+      e.target.checked = !e.target.checked;
+      showStatus(SYNC_BUSY_TEXT);
+    }
   } catch (error) {
     console.error('保存开关状态失败:', error);
     // 回退到本地保存
@@ -171,10 +108,8 @@ async function initializePopup() {
     updateSyncStatus();
   } catch (error) {
     console.error('初始化失败:', error);
-    // 如果同步失败，回退到原来的本地加载方式
-    chrome.storage.local.get(["titleKeywords", "sectionKeywords", "upKeywords", "minDuration", "cleanMode", "paused"], (data) => {
-      fillForm(data);
-    });
+    // 如果同步失败，回退到本地加载（await 保证表单填充完成后才解除禁用）
+    fillForm(await window.syncManager.loadLocalSettings());
   }
 }
 
@@ -255,7 +190,12 @@ async function handleManualSync() {
 // 页面加载完成后初始化
 document.addEventListener('DOMContentLoaded', async () => {
   initKeywordInputs();
-  await initializePopup();
+  setFormReady(false);
+  try {
+    await initializePopup();
+  } finally {
+    setFormReady(true);
+  }
 
   // 初始化同步开关状态
   const syncEnabled = await window.syncManager.getSyncEnabled();

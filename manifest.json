@@ -15,6 +15,9 @@
   "host_permissions": [
     "https://*.bilibili.com/*"
   ],
+  "background": {
+    "service_worker": "background.js"
+  },
   "web_accessible_resources": [{
     "resources": ["tidmap.json"],
     "matches": ["https://*.bilibili.com/*"]

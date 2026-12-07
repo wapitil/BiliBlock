@@ -25,11 +25,11 @@ class SyncManager {
     return deviceId;
   }
 
-  // 保存设置到本地和云端
+  // 保存设置到本地和云端；返回 true 表示已保存，false 表示因同步进行中被跳过
   async saveSettings(settings) {
     if (this.syncInProgress) {
       console.log('同步正在进行中，跳过本次保存');
-      return;
+      return false;
     }
 
     try {
@@ -52,6 +52,7 @@ class SyncManager {
       }
 
       console.log('设置保存成功');
+      return true;
     } catch (error) {
       console.error('保存设置失败:', error);
       throw error;
